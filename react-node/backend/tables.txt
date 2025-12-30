@@ -1,0 +1,71 @@
+CREATE TABLE IF NOT EXISTS roles (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(255) NOT NULL UNIQUE,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO roles (id, name) VALUES 
+    (1, 'Admin'),
+    (2, 'Teacher'),
+    (3, 'Student')
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    password VARCHAR(255),
+    role_id INTEGER NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_dt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    
+    -- Foreign Keys
+    CONSTRAINT fk_users_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT,
+    
+    -- Constraints
+    CONSTRAINT chk_users_role CHECK (role_id > 0)
+);
+
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_role_id ON users(role_id);
+CREATE INDEX IF NOT EXISTS idx_users_reporter_id ON users(reporter_id);
+CREATE INDEX IF NOT EXISTS idx_users_is_active ON users(is_active);
+
+CREATE TABLE IF NOT EXISTS user_profiles (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL UNIQUE,
+    class_name VARCHAR(255),
+    section_name VARCHAR(255),
+    roll INTEGER,
+    dob DATE,
+    admission_dt DATE,
+    father_name VARCHAR(255),
+    father_phone VARCHAR(50),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    
+    -- Foreign Keys
+    CONSTRAINT fk_user_profiles_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- Create indexes
+CREATE INDEX IF NOT EXISTS idx_user_profiles_user_id ON user_profiles(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_profiles_class_section ON user_profiles(class_name, section_name);
+CREATE INDEX IF NOT EXISTS idx_user_profiles_roll ON user_profiles(roll);
+
+INSERT INTO users (name, email, role_id, password) 
+VALUES ('John Doe', 'john.doe@example.com', 3, '$2b$10$hashedpassword');
+
+INSERT INTO user_profiles (user_id, class_name, section_name, roll, dob, father_name, father_phone)
+VALUES (
+    (SELECT id FROM users WHERE email = 'john.doe@example.com'),
+    'Grade 10',
+    'A',
+    101,
+    '2005-01-15',
+    'Robert Doe',
+    '+1234567890'
+);

@@ -6,9 +6,7 @@ const findUserById = async (id) => {
             id,
             email,
             role_id,
-            password,
-            is_active,
-            is_email_verified
+            password
         FROM users where id = $1
     `;
     const queryParams = [id];

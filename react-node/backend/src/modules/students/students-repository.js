@@ -1,54 +1,202 @@
 const { processDBRequest } = require("../../utils");
 
-const getRoleId = async (roleName) => {
-    const query = "SELECT id FROM roles WHERE name ILIKE $1";
-    const queryParams = [roleName];
-    const { rows } = await processDBRequest({ query, queryParams });
-    return rows[0].id;
-}
-
 const findAllStudents = async (payload) => {
-    const { name, className, section, roll } = payload;
+    const { search, class: className, section, page, limit } = payload;
+    
+    let queryParams = [];
+    let whereConditions = ['t1.role_id = 3'];
+    
+    if (search) {
+        const searchPattern = `%${search}%`;
+        whereConditions.push(`(t1.name ILIKE $${queryParams.length + 1} OR t1.email ILIKE $${queryParams.length + 2})`);
+        queryParams.push(searchPattern, searchPattern);
+    }
+    
+    if (className) {
+        whereConditions.push(`t3.class_name = $${queryParams.length + 1}`);
+        queryParams.push(className);
+    }
+    
+    if (section) {
+        whereConditions.push(`t3.section_name = $${queryParams.length + 1}`);
+        queryParams.push(section);
+    }
+    
+    const whereClause = whereConditions.join(' AND ');
+    
     let query = `
         SELECT
             t1.id,
             t1.name,
             t1.email,
-            t1.last_login AS "lastLogin",
-            t1.is_active AS "systemAccess"
+            t3.class_name AS "class",
+            t3.section_name AS "section"
         FROM users t1
         LEFT JOIN user_profiles t3 ON t1.id = t3.user_id
-        WHERE t1.role_id = 3`;
-    let queryParams = [];
-    if (name) {
-        query += ` AND t1.name = $${queryParams.length + 1}`;
-        queryParams.push(name);
+        WHERE ${whereClause}
+        ORDER BY t1.id`;
+    
+    if (limit) {
+        query += ` LIMIT $${queryParams.length + 1}`;
+        queryParams.push(limit);
     }
-    if (className) {
-        query += ` AND t3.class_name = $${queryParams.length + 1}`;
-        queryParams.push(className);
+    
+    if (page && limit) {
+        const offset = (page - 1) * limit;
+        query += ` OFFSET $${queryParams.length + 1}`;
+        queryParams.push(offset);
     }
-    if (section) {
-        query += ` AND t3.section_name = $${queryParams.length + 1}`;
-        queryParams.push(section);
-    }
-    if (roll) {
-        query += ` AND t3.roll = $${queryParams.length + 1}`;
-        queryParams.push(roll);
-    }
-
-    query += ' ORDER BY t1.id';
-
+    
     const { rows } = await processDBRequest({ query, queryParams });
     return rows;
 }
 
-const addOrUpdateStudent = async (payload) => {
-    const query = "SELECT * FROM student_add_update($1)";
-    const queryParams = [payload];
+const countAllStudents = async (payload) => {
+    const { search, class: className, section } = payload;
+    
+    let whereConditions = ['t1.role_id = 3'];
+    let queryParams = [];
+    
+    if (search) {
+        const searchPattern = `%${search}%`;
+        whereConditions.push(`(t1.name ILIKE $${queryParams.length + 1} OR t1.email ILIKE $${queryParams.length + 2})`);
+        queryParams.push(searchPattern, searchPattern);
+    }
+    
+    if (className) {
+        whereConditions.push(`t3.class_name = $${queryParams.length + 1}`);
+        queryParams.push(className);
+    }
+    
+    if (section) {
+        whereConditions.push(`t3.section_name = $${queryParams.length + 1}`);
+        queryParams.push(section);
+    }
+    
+    const whereClause = whereConditions.join(' AND ');
+    
+    const query = `
+        SELECT COUNT(*) as total
+        FROM users t1
+        LEFT JOIN user_profiles t3 ON t1.id = t3.user_id
+        WHERE ${whereClause}
+    `;
+    
     const { rows } = await processDBRequest({ query, queryParams });
-    return rows[0];
+    return parseInt(rows[0].total, 10);
 }
+
+const addStudentRecord = async (payload) => {
+    const { db } = require("../../config");
+    const client = await db.connect();
+
+    try {
+        await client.query("BEGIN");
+        const { 
+            name, 
+            email, 
+            password,
+            class_name, 
+            section_name, 
+            roll, 
+            dob, 
+            father_name, 
+            father_phone,
+        } = payload;
+        
+        const studentRoleId = 3;
+        
+        // password hash logic will be added here
+        
+        const insertUserQuery = `
+            INSERT INTO users (name, email, role_id, password) 
+            VALUES ($1, $2, $3, $4) 
+            RETURNING id
+        `;
+        const userParams = [name, email, studentRoleId, password];
+        const userResult = await client.query(insertUserQuery, userParams);
+        const userId = userResult.rows[0].id;
+
+        const insertProfileQuery = `
+            INSERT INTO user_profiles (
+                user_id,
+                class_name,
+                section_name,
+                roll,
+                dob,
+                father_name,
+                father_phone) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `;
+        const profileParams = [
+            userId,
+            class_name || null,
+            section_name || null,
+            roll || null,
+            dob || null,
+            father_name || null,
+            father_phone || null];
+
+        await client.query(insertProfileQuery, profileParams);
+        await client.query("COMMIT");
+        
+        return {
+            status: true,
+            message: "Student added successfully",
+            userId: userId
+        };
+    } catch (error) {
+        await client.query("ROLLBACK");
+        return {
+            status: false,
+            message: error.message || "Unable to add student"
+        };
+    } finally {
+        client.release();
+    }
+}
+
+const updateStudentRecord = async (payload) => {
+  try {
+    const { name, email, userId } = payload;
+    const studentName = name || payload.basicDetails?.name;
+    const studentEmail = email || payload.basicDetails?.email;
+
+    if (!studentName || !studentEmail) {
+      return {
+        status: false,
+        message: "Name and email are required"
+      };
+    }
+
+    const currentDate = new Date();
+    const query = `
+      UPDATE users
+      SET name = $1, email = $2, updated_dt = $3
+      WHERE id = $4 AND role_id = 3
+      RETURNING id
+    `;
+    const queryParams = [studentName, studentEmail, currentDate, userId];
+    
+    const { rows, rowCount } = await processDBRequest({ query, queryParams });
+    
+    if (rowCount === 0) {
+      return {
+        status: false,
+        message: "Student not found or update failed"
+      };
+    }
+    
+    return {
+      status: true,
+      message: "Student updated successfully"
+    };
+  } catch (error) {
+    return {
+      status: false,
+      message: error.message || "Unable to update student"
+    };
+  }
+};
 
 const findStudentDetail = async (id) => {
     const query = `
@@ -56,66 +204,48 @@ const findStudentDetail = async (id) => {
             u.id,
             u.name,
             u.email,
-            u.is_active AS "systemAccess",
-            p.phone,
-            p.gender,
             p.dob,
             p.class_name AS "class",
             p.section_name AS "section",
             p.roll,
             p.father_name AS "fatherName",
             p.father_phone AS "fatherPhone",
-            p.mother_name AS "motherName",
-            p.mother_phone AS "motherPhone",
-            p.guardian_name AS "guardianName",
-            p.guardian_phone AS "guardianPhone",
-            p.relation_of_guardian as "relationOfGuardian",
-            p.current_address AS "currentAddress",
-            p.permanent_address AS "permanentAddress",
-            p.admission_dt AS "admissionDate",
-            r.name as "reporterName"
+            p.admission_dt AS "admissionDate"
         FROM users u
         LEFT JOIN user_profiles p ON u.id = p.user_id
-        LEFT JOIN users r ON u.reporter_id = r.id
         WHERE u.id = $1`;
     const queryParams = [id];
     const { rows } = await processDBRequest({ query, queryParams });
     return rows[0];
 }
 
-const findStudentToSetStatus = async ({ userId, reviewerId, status }) => {
-    const now = new Date();
-    const query = `
-        UPDATE users
-        SET
-            is_active = $1,
-            status_last_reviewed_dt = $2,
-            status_last_reviewer_id = $3
-        WHERE id = $4
-    `;
-    const queryParams = [status, now, reviewerId, userId];
-    const { rowCount } = await processDBRequest({ query, queryParams });
-    return rowCount
-}
-
-const findStudentToUpdate = async (paylaod) => {
-    const { basicDetails: { name, email }, id } = paylaod;
-    const currentDate = new Date();
-    const query = `
-        UPDATE users
-        SET name = $1, email = $2, updated_dt = $3
-        WHERE id = $4;
-    `;
-    const queryParams = [name, email, currentDate, id];
-    const { rows } = await processDBRequest({ query, queryParams });
-    return rows;
+const deleteStudentById = async (userId) => {
+    const { db } = require("../../config");
+    const client = await db.connect();
+    
+    try {
+        await client.query("BEGIN");
+        const deleteProfileQuery = `DELETE FROM user_profiles WHERE user_id = $1`;
+        await client.query(deleteProfileQuery, [userId]);
+        
+        const deleteUserQuery = `DELETE FROM users WHERE id = $1 AND role_id = 3`;
+        const result = await client.query(deleteUserQuery, [userId]);
+        
+        await client.query("COMMIT");
+        return result.rowCount;
+    } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+    } finally {
+        client.release();
+    }
 }
 
 module.exports = {
-    getRoleId,
-    findAllStudents,
-    addOrUpdateStudent,
-    findStudentDetail,
-    findStudentToSetStatus,
-    findStudentToUpdate
+  findAllStudents,
+  countAllStudents,
+  addStudentRecord,
+  updateStudentRecord,
+  findStudentDetail,
+  deleteStudentById,
 };
